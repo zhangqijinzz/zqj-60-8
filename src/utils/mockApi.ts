@@ -1,5 +1,8 @@
 import localforage from 'localforage';
-import type { DriftBottle, MemoryPalace, EmotionType, MemoryScene, MemoryNode } from '@/types';
+import type { DriftBottle, MemoryPalace, EmotionType, MemoryScene, MemoryNode, BottleStatus, BottleFeedback, FeedbackType } from '@/types';
+
+export const BOTTLE_SUNK_DAYS = 7;
+export const DAY_MS = 86400000;
 
 const ANONYMOUS_NAMES = [
   '来自海边的朋友',
@@ -53,6 +56,55 @@ function randomChoice<T>(arr: T[]): T {
 
 function delay(ms: number) {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+const FEEDBACK_SUMMARIES: Record<FeedbackType, string[]> = {
+  warm: [
+    '谢谢你的温暖话语，我感受到了关怀',
+    '你的声音让我在寒夜中感到一丝暖意',
+    '这份心意如春风般温柔，非常感谢',
+    '收到了你的温暖，我会好好保存',
+    '你的善意让我相信世界仍有美好',
+  ],
+  resonate: [
+    '你的故事让我感同身受，我们并不孤单',
+    '仿佛看到了另一个自己，深深共鸣',
+    '同样的感受，谢谢你愿意说出来',
+    '这段心声让我找到了同类',
+    '你的经历与我如此相似，感谢分享',
+  ],
+};
+
+export function computeBottleStatus(bottle: DriftBottle, now: number = Date.now()): BottleStatus {
+  if (bottle.collectedAt) return 'collected';
+  if (bottle.pickedAt) return 'picked';
+  if (bottle.sunkAt || now - bottle.createdAt > BOTTLE_SUNK_DAYS * DAY_MS) return 'sunk';
+  return 'drifting';
+}
+
+export function enrichBottleWithStatus(bottle: DriftBottle, now: number = Date.now()): DriftBottle {
+  const status = computeBottleStatus(bottle, now);
+  const sunkAt = status === 'sunk' && !bottle.sunkAt ? now : bottle.sunkAt;
+  return { ...bottle, status, sunkAt };
+}
+
+export function generateFeedback(type: FeedbackType): BottleFeedback {
+  return {
+    type,
+    anonymousName: randomChoice(ANONYMOUS_NAMES),
+    summary: randomChoice(FEEDBACK_SUMMARIES[type]),
+    createdAt: Date.now(),
+  };
+}
+
+export function getStatusLabel(status: BottleStatus): string {
+  const labels: Record<BottleStatus, string> = {
+    drifting: '仍在漂流',
+    picked: '已被拾取',
+    collected: '已被收藏',
+    sunk: '已沉入深海',
+  };
+  return labels[status];
 }
 
 function generateMockBottle(): DriftBottle {
@@ -111,6 +163,9 @@ export async function sendBottle(
     emotion,
     isSentByMe: true,
     content,
+    status: 'drifting',
+    feedbacks: [],
+    syncPending: !navigator.onLine,
   };
 
   const sent = await localforage.getItem<DriftBottle[]>('drift-bottles-sent');
@@ -135,15 +190,26 @@ export async function getMyBottles(): Promise<DriftBottle[]> {
     'drift-bottles-sent'
   )) as DriftBottle[];
 
-  const all = [...(received || []), ...(sent || [])].sort(
-    (a, b) => b.createdAt - a.createdAt
-  );
+  const now = Date.now();
+  const all = [...(received || []), ...(sent || [])].map((b) => enrichBottleWithStatus(b, now));
+
+  all.sort((a, b) => {
+    const aIsSunk = a.status === 'sunk';
+    const bIsSunk = b.status === 'sunk';
+    if (aIsSunk !== bIsSunk) return aIsSunk ? 1 : -1;
+    const sortDateA = a.collectedAt || a.pickedAt || a.createdAt;
+    const sortDateB = b.collectedAt || b.pickedAt || b.createdAt;
+    return sortDateB - sortDateA;
+  });
+
+  const updatedSent = all.filter((b) => b.isSentByMe);
+  await localforage.setItem('drift-bottles-sent', updatedSent);
 
   return Promise.all(all.map(rehydrateBottle));
 }
 
 export async function collectBottle(bottle: DriftBottle): Promise<void> {
-  const toStore = { ...bottle, isCollected: true };
+  const toStore = { ...bottle, isCollected: true, collectedAt: Date.now() };
   if (toStore.voiceBlobUrl && !toStore.voiceBlobUrl.startsWith('blob:')) {
     toStore.voiceBlobUrl = `blob:${bottle.id}`;
   }
@@ -153,6 +219,65 @@ export async function collectBottle(bottle: DriftBottle): Promise<void> {
   )) as DriftBottle[];
   const toSave = [...(received || []), toStore];
   await localforage.setItem('drift-bottles-received', toSave);
+}
+
+export async function markBottlePicked(bottleId: string): Promise<void> {
+  const sent = (await localforage.getItem<DriftBottle[]>('drift-bottles-sent')) || [];
+  const updated = sent.map((b) =>
+    b.id === bottleId && !b.pickedAt ? { ...b, pickedAt: Date.now(), status: 'picked' as BottleStatus } : b
+  );
+  await localforage.setItem('drift-bottles-sent', updated);
+}
+
+export async function markBottleCollected(bottleId: string): Promise<void> {
+  const sent = (await localforage.getItem<DriftBottle[]>('drift-bottles-sent')) || [];
+  const updated = sent.map((b) =>
+    b.id === bottleId ? { ...b, collectedAt: Date.now(), status: 'collected' as BottleStatus } : b
+  );
+  await localforage.setItem('drift-bottles-sent', updated);
+}
+
+export async function addFeedbackToBottle(bottleId: string, feedback: BottleFeedback): Promise<void> {
+  const sent = (await localforage.getItem<DriftBottle[]>('drift-bottles-sent')) || [];
+  const updated = sent.map((b) =>
+    b.id === bottleId
+      ? {
+          ...b,
+          feedbacks: [...(b.feedbacks || []), feedback],
+        }
+      : b
+  );
+  await localforage.setItem('drift-bottles-sent', updated);
+}
+
+export async function simulateAsyncStatusUpdate(bottleId: string): Promise<DriftBottle | null> {
+  const sent = (await localforage.getItem<DriftBottle[]>('drift-bottles-sent')) || [];
+  const bottle = sent.find((b) => b.id === bottleId);
+  if (!bottle || !bottle.isSentByMe) return null;
+
+  const now = Date.now();
+  const ageDays = (now - bottle.createdAt) / DAY_MS;
+  let updated = { ...bottle, syncPending: false };
+
+  if (ageDays > BOTTLE_SUNK_DAYS && !bottle.pickedAt && !bottle.collectedAt) {
+    updated = enrichBottleWithStatus(updated, now);
+  } else if (!bottle.pickedAt && Math.random() > 0.4) {
+    updated.pickedAt = now - Math.floor(Math.random() * DAY_MS * 2);
+    updated.status = 'picked';
+
+    if (Math.random() > 0.3) {
+      const feedbackType: FeedbackType = Math.random() > 0.5 ? 'warm' : 'resonate';
+      const feedback = generateFeedback(feedbackType);
+      feedback.createdAt = updated.pickedAt + Math.floor(Math.random() * 3600000);
+      updated.feedbacks = [...(updated.feedbacks || []), feedback];
+      updated.collectedAt = feedback.createdAt;
+      updated.status = 'collected';
+    }
+  }
+
+  const newSent = sent.map((b) => (b.id === bottleId ? updated : b));
+  await localforage.setItem('drift-bottles-sent', newSent);
+  return rehydrateBottle(updated);
 }
 
 export async function generateMemorySceneFromDescription(

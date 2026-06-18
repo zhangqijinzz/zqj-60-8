@@ -17,12 +17,26 @@ import {
   Check,
   Flower2,
   Leaf,
+  Waves as WavesIcon,
+  Eye,
+  Star,
+  Fish,
+  RefreshCw,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import { VoiceRecorder } from '@/components/common/VoiceRecorder';
 import { GazeButton } from '@/components/common/GazeButton';
 import { cn } from '@/lib/utils';
-import type { DriftBottle, EmotionType } from '@/types';
-import { getRandomBottle, sendBottle, getMyBottles, collectBottle } from '@/utils/mockApi';
+import type { DriftBottle, EmotionType, BottleStatus, BottleFeedback } from '@/types';
+import {
+  getRandomBottle,
+  sendBottle,
+  getMyBottles,
+  collectBottle,
+  getStatusLabel,
+  simulateAsyncStatusUpdate,
+} from '@/utils/mockApi';
 
 type TabType = 'ocean' | 'throw' | 'beach';
 
@@ -43,6 +57,48 @@ const EMOTION_CONFIG: Record<EmotionType, { label: string; color: string; bg: st
   miss: { label: '思念', color: 'text-rose-300', bg: 'from-rose-400/20 to-pink-400/20' },
   encourage: { label: '鼓励', color: 'text-cyan-300', bg: 'from-cyan-400/20 to-blue-400/20' },
   peaceful: { label: '宁静', color: 'text-emerald-300', bg: 'from-emerald-400/20 to-teal-400/20' },
+};
+
+const STATUS_CONFIG: Record<BottleStatus, {
+  label: string;
+  icon: typeof WavesIcon;
+  color: string;
+  bg: string;
+  border: string;
+  dotColor: string;
+}> = {
+  drifting: {
+    label: '仍在漂流',
+    icon: WavesIcon,
+    color: 'text-cyan-300',
+    bg: 'from-cyan-400/15 to-blue-400/10',
+    border: 'border-cyan-400/30',
+    dotColor: 'bg-cyan-400',
+  },
+  picked: {
+    label: '已被拾取',
+    icon: Eye,
+    color: 'text-sky-300',
+    bg: 'from-sky-400/15 to-blue-400/10',
+    border: 'border-sky-400/30',
+    dotColor: 'bg-sky-400',
+  },
+  collected: {
+    label: '已被收藏',
+    icon: Star,
+    color: 'text-amber-300',
+    bg: 'from-amber-400/15 to-orange-400/10',
+    border: 'border-amber-400/30',
+    dotColor: 'bg-amber-400',
+  },
+  sunk: {
+    label: '已沉入深海',
+    icon: Fish,
+    color: 'text-slate-400',
+    bg: 'from-slate-500/15 to-slate-600/10',
+    border: 'border-slate-500/30',
+    dotColor: 'bg-slate-500',
+  },
 };
 
 function OceanBackground() {
@@ -415,6 +471,82 @@ function Toast({ message, type }: { message: string; type?: 'success' | 'info' }
   );
 }
 
+function StatusBadge({ status, size = 'sm' }: { status: BottleStatus; size?: 'sm' | 'md' }) {
+  const config = STATUS_CONFIG[status];
+  const Icon = config.icon;
+  const isSmall = size === 'sm';
+
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center gap-1.5 rounded-full border bg-gradient-to-r font-medium',
+        config.bg,
+        config.border,
+        config.color,
+        isSmall ? 'px-2.5 py-1 text-xs' : 'px-3.5 py-1.5 text-sm'
+      )}
+    >
+      <span className={cn('w-1.5 h-1.5 rounded-full', config.dotColor)} />
+      <Icon className={isSmall ? 'w-3 h-3' : 'w-4 h-4'} />
+      <span>{config.label}</span>
+    </span>
+  );
+}
+
+function FeedbackCard({ feedback }: { feedback: BottleFeedback }) {
+  const isWarm = feedback.type === 'warm';
+  const Icon = isWarm ? Heart : Sparkles;
+  const dateStr = new Date(feedback.createdAt).toLocaleDateString('zh-CN');
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      className={cn(
+        'relative rounded-xl border p-3.5 overflow-hidden',
+        isWarm
+          ? 'bg-gradient-to-br from-amber-500/10 to-rose-500/5 border-amber-400/20'
+          : 'bg-gradient-to-br from-purple-500/10 to-cyan-500/5 border-purple-400/20'
+      )}
+    >
+      <div className="absolute top-0 right-0 w-24 h-24 rounded-full blur-2xl opacity-30"
+        style={{
+          background: isWarm ? 'rgba(251,191,36,0.3)' : 'rgba(167,139,250,0.3)',
+        }}
+      />
+      <div className="relative z-10">
+        <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center gap-2">
+            <div className={cn(
+              'w-7 h-7 rounded-full flex items-center justify-center',
+              isWarm ? 'bg-amber-400/20' : 'bg-purple-400/20'
+            )}>
+              <Icon className={cn(
+                'w-3.5 h-3.5',
+                isWarm ? 'text-amber-300' : 'text-purple-300'
+              )} />
+            </div>
+            <span className={cn(
+              'text-xs font-medium',
+              isWarm ? 'text-amber-200' : 'text-purple-200'
+            )}>
+              {isWarm ? '收到温暖' : '收到共鸣'}
+            </span>
+          </div>
+          <span className="text-xs text-white/40">{dateStr}</span>
+        </div>
+        <p className={cn(
+          'text-sm leading-relaxed',
+          isWarm ? 'text-amber-100/80' : 'text-purple-100/80'
+        )}>
+          "{feedback.summary}"
+        </p>
+        <p className="text-xs text-white/30 mt-2">—— {feedback.anonymousName}</p>
+      </div>
+    </motion.div>
+  );
+}
+
 export default function DriftBottlePage() {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<TabType>('ocean');
@@ -425,6 +557,10 @@ export default function DriftBottlePage() {
   const [throwAnimation, setThrowAnimation] = useState(false);
   const [toast, setToast] = useState<{ message: string; type?: 'success' | 'info' } | null>(null);
   const [selectedEmotion, setSelectedEmotion] = useState<EmotionType>('warm');
+  const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const bottleOrderRef = useRef<string[]>([]);
+  const updatingIdsRef = useRef<Set<string>>(new Set());
 
   const gazeTimerRef = useRef<Record<string, number | null>>({});
   const gazeRafRef = useRef<Record<string, number | null>>({});
@@ -461,23 +597,127 @@ export default function DriftBottlePage() {
     generateFloatingBottles();
   }, [generateFloatingBottles]);
 
+  const mergeBottlesStable = useCallback((existing: DriftBottle[], updated: DriftBottle[]): DriftBottle[] => {
+    const existingMap = new Map(existing.map((b) => [b.id, b]));
+    const updatedMap = new Map(updated.map((b) => [b.id, b]));
+
+    const result: DriftBottle[] = [];
+    const addedIds = new Set<string>();
+
+    for (const id of bottleOrderRef.current) {
+      if (updatedMap.has(id)) {
+        result.push(updatedMap.get(id)!);
+        addedIds.add(id);
+      } else if (existingMap.has(id)) {
+        result.push(existingMap.get(id)!);
+        addedIds.add(id);
+      }
+    }
+
+    for (const b of updated) {
+      if (!addedIds.has(b.id)) {
+        result.push(b);
+        addedIds.add(b.id);
+      }
+    }
+
+    const sunk: DriftBottle[] = [];
+    const active: DriftBottle[] = [];
+    for (const b of result) {
+      if (b.status === 'sunk') sunk.push(b);
+      else active.push(b);
+    }
+
+    active.sort((a, b) => {
+      const dateA = a.collectedAt || a.pickedAt || a.createdAt;
+      const dateB = b.collectedAt || b.pickedAt || b.createdAt;
+      return dateB - dateA;
+    });
+    sunk.sort((a, b) => (b.sunkAt || b.createdAt) - (a.sunkAt || a.createdAt));
+
+    const merged = [...active, ...sunk];
+    bottleOrderRef.current = merged.map((b) => b.id);
+    return merged;
+  }, []);
+
   const loadMyBottles = useCallback(async () => {
     setIsLoadingMyBottles(true);
     try {
       const bottles = await getMyBottles();
-      setMyBottles(bottles);
+      setMyBottles((prev) => mergeBottlesStable(prev, bottles));
     } catch {
       setMyBottles([]);
     } finally {
       setIsLoadingMyBottles(false);
     }
+  }, [mergeBottlesStable]);
+
+  const syncSingleBottle = useCallback(async (bottleId: string): Promise<void> => {
+    if (updatingIdsRef.current.has(bottleId)) return;
+    updatingIdsRef.current.add(bottleId);
+
+    try {
+      const updated = await simulateAsyncStatusUpdate(bottleId);
+      if (updated) {
+        setMyBottles((prev) => {
+          const next = prev.map((b) => (b.id === bottleId ? updated : b));
+          return mergeBottlesStable(prev, next);
+        });
+      }
+    } finally {
+      updatingIdsRef.current.delete(bottleId);
+    }
+  }, [mergeBottlesStable]);
+
+  const syncPendingBottles = useCallback(async () => {
+    if (!isOnline || isSyncing) return;
+    setIsSyncing(true);
+    try {
+      const pending = myBottles.filter(
+        (b) => b.isSentByMe && b.syncPending && !updatingIdsRef.current.has(b.id)
+      );
+      for (const b of pending) {
+        await syncSingleBottle(b.id);
+        await new Promise((r) => setTimeout(r, 200 + Math.random() * 300));
+      }
+      const drifting = myBottles.filter(
+        (b) => b.isSentByMe && b.status === 'drifting' && !updatingIdsRef.current.has(b.id)
+      );
+      for (const b of drifting.slice(0, 3)) {
+        await syncSingleBottle(b.id);
+        await new Promise((r) => setTimeout(r, 150 + Math.random() * 250));
+      }
+    } finally {
+      setIsSyncing(false);
+    }
+  }, [isOnline, isSyncing, myBottles, syncSingleBottle]);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      showToast('已连接网络，正在同步瓶子状态…', 'info');
+    };
+    const handleOffline = () => setIsOnline(false);
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', handleOnline);
+      window.addEventListener('offline', handleOffline);
+    }
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', handleOnline);
+        window.removeEventListener('offline', handleOffline);
+      }
+    };
   }, []);
 
   useEffect(() => {
     if (activeTab === 'beach') {
-      loadMyBottles();
+      loadMyBottles().then(() => {
+        if (isOnline) syncPendingBottles();
+      });
     }
-  }, [activeTab, loadMyBottles]);
+  }, [activeTab, loadMyBottles, isOnline, syncPendingBottles]);
 
   const showToast = (message: string, type?: 'success' | 'info') => {
     setToast({ message, type });
@@ -1097,11 +1337,30 @@ export default function DriftBottlePage() {
                 transition={{ duration: 0.4 }}
                 className="w-full max-w-4xl mx-auto"
               >
-                <div className="text-center mb-8">
-                  <h2 className="text-2xl font-bold text-white/90 mb-2">我的海滩</h2>
-                  <p className="text-white/50">
-                    这里是你收藏和发送的每一份心意
-                  </p>
+                <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 mb-8">
+                  <div>
+                    <h2 className="text-2xl font-bold text-white/90 mb-1">我的海滩</h2>
+                    <p className="text-white/50">
+                      每一份心意的漂流踪迹
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <div className={cn(
+                      'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border backdrop-blur-sm',
+                      isOnline
+                        ? 'bg-emerald-500/10 border-emerald-400/20 text-emerald-300'
+                        : 'bg-slate-500/10 border-slate-400/20 text-slate-300'
+                    )}>
+                      {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
+                      <span>{isOnline ? '已连接' : '离线模式'}</span>
+                    </div>
+                    {isSyncing && (
+                      <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border bg-cyan-500/10 border-cyan-400/20 text-cyan-300">
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>同步中</span>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {isLoadingMyBottles ? (
@@ -1135,30 +1394,51 @@ export default function DriftBottlePage() {
                         hour: '2-digit',
                         minute: '2-digit',
                       });
+                      const isSunk = bottle.status === 'sunk';
+                      const showStatus = bottle.isSentByMe && bottle.status;
+                      const feedbacks = bottle.feedbacks || [];
+                      const isUpdating = updatingIdsRef.current.has(bottle.id);
 
                       return (
                         <motion.div
                           key={bottle.id}
                           initial={{ opacity: 0, y: 30 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          transition={{ delay: index * 0.08, type: 'spring' }}
-                          className="group relative"
+                          animate={{
+                            opacity: 1, y: 0,
+                            scale: isSunk ? 0.98 : 1,
+                          }}
+                          transition={{ delay: index * 0.05, type: 'spring' }}
+                          layout
+                          className={cn(
+                            'group relative',
+                            isSunk && 'opacity-80'
+                          )}
                         >
                           <div
-                            className="absolute -inset-0.5 rounded-2xl blur-lg opacity-60 group-hover:opacity-100 transition-opacity"
+                            className={cn(
+                              'absolute -inset-0.5 rounded-2xl blur-lg opacity-60 group-hover:opacity-100 transition-opacity',
+                              isSunk ? 'opacity-30' : ''
+                            )}
                             style={{
                               background: bottle.isSentByMe
-                                ? 'linear-gradient(135deg, rgba(251,191,36,0.3), rgba(251,113,133,0.2))'
+                                ? isSunk
+                                  ? 'linear-gradient(135deg, rgba(100,116,139,0.2), rgba(71,85,105,0.15))'
+                                  : 'linear-gradient(135deg, rgba(251,191,36,0.3), rgba(251,113,133,0.2))'
                                 : 'linear-gradient(135deg, rgba(34,211,238,0.3), rgba(167,139,250,0.2))',
                             }}
                           />
 
-                          <div className="relative rounded-2xl bg-gradient-to-br from-[#1a2847]/90 to-[#0f1a3d]/90 border border-white/10 backdrop-blur-sm p-5 overflow-hidden">
+                          <div className={cn(
+                            'relative rounded-2xl bg-gradient-to-br from-[#1a2847]/90 to-[#0f1a3d]/90 border backdrop-blur-sm p-5 overflow-hidden transition-all',
+                            isSunk ? 'border-slate-500/10' : 'border-white/10'
+                          )}>
                             <div
                               className="absolute -top-10 -right-10 w-32 h-32 rounded-full blur-3xl"
                               style={{
                                 background: bottle.isSentByMe
-                                  ? 'rgba(251,191,36,0.1)'
+                                  ? isSunk
+                                    ? 'rgba(100,116,139,0.08)'
+                                    : 'rgba(251,191,36,0.1)'
                                   : 'rgba(34,211,238,0.1)',
                               }}
                             />
@@ -1170,74 +1450,110 @@ export default function DriftBottlePage() {
                                     className={cn(
                                       'w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0',
                                       bottle.isSentByMe
-                                        ? 'bg-gradient-to-br from-amber-400/20 to-rose-400/20 border border-amber-400/20'
+                                        ? isSunk
+                                          ? 'bg-gradient-to-br from-slate-400/15 to-slate-500/10 border border-slate-400/20'
+                                          : 'bg-gradient-to-br from-amber-400/20 to-rose-400/20 border border-amber-400/20'
                                         : 'bg-gradient-to-br from-cyan-400/20 to-purple-400/20 border border-cyan-400/20'
                                     )}
                                   >
                                     <Shell
                                       className={cn(
                                         'w-5 h-5',
-                                        bottle.isSentByMe ? 'text-amber-300' : 'text-cyan-300'
+                                        bottle.isSentByMe
+                                          ? isSunk ? 'text-slate-400' : 'text-amber-300'
+                                          : 'text-cyan-300'
                                       )}
                                     />
                                   </div>
                                   <div>
-                                    <div className="text-white/90 font-medium">
+                                    <div className={cn(
+                                      'font-medium',
+                                      isSunk ? 'text-white/60' : 'text-white/90'
+                                    )}>
                                       {bottle.fromAnonymous}
                                     </div>
                                     <div className="flex items-center gap-2 text-white/40 text-xs mt-0.5">
                                       <Calendar className="w-3 h-3" />
                                       <span>{dateStr} {timeStr}</span>
+                                      {isUpdating && (
+                                        <RefreshCw className="w-3 h-3 animate-spin text-cyan-400" />
+                                      )}
                                     </div>
                                   </div>
                                 </div>
 
-                                <div className="flex items-center gap-2">
-                                  {emotion && (
-                                    <span
-                                      className={cn(
-                                        'px-2.5 py-1 rounded-full text-xs font-medium border border-white/10',
-                                        emotion.color,
-                                        emotion.bg
-                                      )}
-                                    >
-                                      {emotion.label}
-                                    </span>
-                                  )}
-                                  {bottle.isSentByMe && (
-                                    <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-amber-400/10 text-amber-300 border border-amber-400/20">
-                                      我发出的
-                                    </span>
-                                  )}
-                                  {bottle.isCollected && (
-                                    <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-400/10 text-emerald-300 border border-emerald-400/20">
-                                      已收藏
-                                    </span>
+                                <div className="flex flex-col items-end gap-2">
+                                  <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                    {emotion && (
+                                      <span
+                                        className={cn(
+                                          'px-2.5 py-1 rounded-full text-xs font-medium border border-white/10',
+                                          emotion.color,
+                                          emotion.bg
+                                        )}
+                                      >
+                                        {emotion.label}
+                                      </span>
+                                    )}
+                                    {bottle.isSentByMe && (
+                                      <span className={cn(
+                                        'px-2.5 py-1 rounded-full text-xs font-medium border',
+                                        isSunk
+                                          ? 'bg-slate-400/10 text-slate-300 border-slate-400/20'
+                                          : 'bg-amber-400/10 text-amber-300 border-amber-400/20'
+                                      )}>
+                                        我发出的
+                                      </span>
+                                    )}
+                                  </div>
+                                  {showStatus && (
+                                    <StatusBadge status={bottle.status!} />
                                   )}
                                 </div>
                               </div>
 
                               {bottle.content && (
-                                <p className="text-white/70 text-sm leading-relaxed line-clamp-3 mb-4">
+                                <p className={cn(
+                                  'text-sm leading-relaxed line-clamp-3 mb-4',
+                                  isSunk ? 'text-white/50' : 'text-white/70'
+                                )}>
                                   {bottle.content}
                                 </p>
                               )}
 
-                              <div className="flex items-center gap-4 text-white/40 text-xs pt-3 border-t border-white/5">
-                                {bottle.voiceBlobUrl && (
+                              {feedbacks.length > 0 && (
+                                <div className="space-y-2.5 mb-4">
+                                  {feedbacks.slice(-2).map((fb, i) => (
+                                    <FeedbackCard key={`${bottle.id}-fb-${i}`} feedback={fb} />
+                                  ))}
+                                </div>
+                              )}
+
+                              <div className="flex items-center justify-between pt-3 border-t border-white/5">
+                                <div className="flex items-center gap-4 text-white/40 text-xs">
+                                  {bottle.voiceBlobUrl && (
+                                    <div className="flex items-center gap-1.5">
+                                      <Play className="w-3 h-3" />
+                                      <span>{Math.floor(bottle.duration / 60)}分{bottle.duration % 60}秒</span>
+                                    </div>
+                                  )}
                                   <div className="flex items-center gap-1.5">
-                                    <Play className="w-3 h-3" />
-                                    <span>{Math.floor(bottle.duration / 60)}分{bottle.duration % 60}秒</span>
+                                    <Clock className="w-3 h-3" />
+                                    <span>
+                                      {bottle.duration >= 60
+                                        ? `${Math.floor(bottle.duration / 60)}分${bottle.duration % 60}秒`
+                                        : `${bottle.duration}秒`}
+                                    </span>
+                                  </div>
+                                </div>
+                                {isSunk && bottle.sunkAt && (
+                                  <div className="flex items-center gap-1.5 text-slate-400 text-xs">
+                                    <Fish className="w-3 h-3" />
+                                    <span>
+                                      沉入于 {new Date(bottle.sunkAt).toLocaleDateString('zh-CN')}
+                                    </span>
                                   </div>
                                 )}
-                                <div className="flex items-center gap-1.5">
-                                  <Clock className="w-3 h-3" />
-                                  <span>
-                                    {bottle.duration >= 60
-                                      ? `${Math.floor(bottle.duration / 60)}分${bottle.duration % 60}秒`
-                                      : `${bottle.duration}秒`}
-                                  </span>
-                                </div>
                               </div>
                             </div>
                           </div>

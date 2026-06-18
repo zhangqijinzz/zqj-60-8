@@ -8,6 +8,21 @@ export type ThemeMode = 'aurora' | 'ocean' | 'forest' | 'sunset';
 
 export type EmotionType = 'warm' | 'miss' | 'encourage' | 'peaceful';
 
+export type BottleStatus =
+  | 'drifting'
+  | 'picked'
+  | 'collected'
+  | 'sunk';
+
+export type FeedbackType = 'warm' | 'resonate';
+
+export interface BottleFeedback {
+  type: FeedbackType;
+  anonymousName: string;
+  summary: string;
+  createdAt: number;
+}
+
 export interface DriftBottle {
   id: string;
   voiceBlobUrl: string;
@@ -18,6 +33,12 @@ export interface DriftBottle {
   isSentByMe?: boolean;
   isCollected?: boolean;
   content?: string;
+  status?: BottleStatus;
+  pickedAt?: number;
+  collectedAt?: number;
+  sunkAt?: number;
+  feedbacks?: BottleFeedback[];
+  syncPending?: boolean;
 }
 
 export interface MemoryNode {
